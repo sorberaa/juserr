@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
-from config import DB_PATH
+
+from config import DATABASE_URL, DB_PATH
 
 ENERGY_UPGRADES = [
     (1, 0, 3000),
@@ -27,7 +29,110 @@ TAP_UPGRADES = [
 ]
 
 
-def connect() -> sqlite3.Connection:
+AUTO_ID_TABLES = {
+    "tap_events",
+    "shops",
+    "shop_comments",
+    "tasks",
+    "withdrawals",
+    "chat_messages",
+}
+
+
+class HybridRow(dict):
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return tuple(self.values())[key]
+        return super().__getitem__(key)
+
+
+class PostgresCursor:
+    def __init__(self, cursor, first_row=None, lastrowid=None):
+        self._cursor = cursor
+        self._first_row = first_row
+        self.lastrowid = lastrowid
+
+    def fetchone(self):
+        if self._first_row is not None:
+            row = self._first_row
+            self._first_row = None
+            return row
+        row = self._cursor.fetchone()
+        return HybridRow(row) if row is not None else None
+
+    def fetchall(self):
+        rows = self._cursor.fetchall()
+        if self._first_row is not None:
+            rows.insert(0, self._first_row)
+            self._first_row = None
+        return [HybridRow(row) for row in rows]
+
+
+class PostgresConnection:
+    def __init__(self, connection):
+        self._connection = connection
+
+    @staticmethod
+    def _prepare_sql(sql: str) -> tuple[str, bool]:
+        statement = sql.strip()
+        match = re.match(r"INSERT\s+INTO\s+([a-z_]+)", statement, re.IGNORECASE)
+        returns_id = bool(
+            match
+            and match.group(1).lower() in AUTO_ID_TABLES
+            and not re.search(r"\bRETURNING\b", statement, re.IGNORECASE)
+        )
+        if returns_id:
+            statement += " RETURNING id"
+        return statement.replace("?", "%s"), returns_id
+
+    def execute(self, sql: str, parameters=()):
+        statement, returns_id = self._prepare_sql(sql)
+        cursor = self._connection.cursor()
+        cursor.execute(statement, parameters)
+        if returns_id:
+            row = cursor.fetchone()
+            return PostgresCursor(
+                cursor,
+                first_row=HybridRow(row) if row is not None else None,
+                lastrowid=row["id"] if row is not None else None,
+            )
+        return PostgresCursor(cursor)
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            if exc_type is None:
+                self._connection.commit()
+            else:
+                self._connection.rollback()
+        finally:
+            self._connection.close()
+        return False
+
+
+def postgres_schema(schema: str) -> str:
+    return (
+        schema.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        .replace("INTEGER", "BIGINT")
+        .replace("TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP", "TEXT NOT NULL DEFAULT ''")
+    )
+
+
+def connect() -> sqlite3.Connection | PostgresConnection:
+    if DATABASE_URL:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        return PostgresConnection(
+            psycopg.connect(DATABASE_URL, row_factory=dict_row)
+        )
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, factory=ClosingConnection)
     connection.row_factory = sqlite3.Row
@@ -44,8 +149,7 @@ class ClosingConnection(sqlite3.Connection):
 
 def init_db() -> None:
     with connect() as db:
-        db.executescript(
-            """
+        schema = """
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
                 username TEXT,
@@ -138,10 +242,21 @@ def init_db() -> None:
                 created_at TEXT NOT NULL
             );
             """
-        )
-        columns = {
-            row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()
-        }
+        if DATABASE_URL:
+            schema = postgres_schema(schema)
+        db.executescript(schema)
+        if DATABASE_URL:
+            columns = {
+                row["column_name"]
+                for row in db.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'users'"
+                ).fetchall()
+            }
+        else:
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()
+            }
         if "energy_updated_at" not in columns:
             db.execute("ALTER TABLE users ADD COLUMN energy_updated_at TEXT")
             db.execute(

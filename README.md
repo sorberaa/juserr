@@ -1,6 +1,7 @@
 # Juserr Tap
 
-Telegram tap-game bot built with Python, aiogram 3 and SQLite.
+Telegram tap-game bot built with Python and aiogram 3. Uses SQLite locally and
+PostgreSQL in production when `DATABASE_URL` is configured.
 
 ## Features
 
@@ -43,7 +44,14 @@ BOT_TOKEN=...
 ADMIN_IDS=your_telegram_id
 SHOP_NAME=Juserr Tap
 WEBAPP_URL=https://your-public-host.example
+DATABASE_URL=postgresql://...
 ```
+
+For persistent game data on Render Free, create a Neon PostgreSQL project and
+copy its pooled connection string into Render's `DATABASE_URL` environment
+variable. Select a Neon region close to the Render service. Never commit the
+connection string or send it in chat. Without `DATABASE_URL`, the bot falls
+back to the local SQLite file, which Render Free can erase on restart or deploy.
 
 Telegram Web Apps require HTTPS. The API validates Telegram's signed `initData`
 for every API request; opening the app URL directly in a regular browser will

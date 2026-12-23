@@ -14,5 +14,6 @@ ADMIN_IDS = {
 }
 SHOP_NAME = os.getenv("SHOP_NAME", "Juserr Tap")
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
-DB_PATH = BASE_DIR / "juserr.db"
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+DB_PATH = Path(os.getenv("DB_PATH", str(BASE_DIR / "juserr.db")))
 
