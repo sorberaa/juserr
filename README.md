@@ -5,14 +5,16 @@ Telegram tap-game bot built with Python, aiogram 3 and SQLite.
 ## Features
 
 - Tap economy with a 12-taps-per-second limit
+- Each tap uses one energy point; tap upgrades increase coin rewards without consuming extra energy
 - Energy levels 1-10
+- Energy restores at 1 point per second
 - Tap-power levels 1-5
 - Referral reward of 2,500 coins
 - Coin and referral leaderboards
 - Daily, monthly and total tap counters
 - Shops with media, cities, website, banner, likes, favorites and comments
 - Tasks with optional Telegram channel subscription checks
-- Anonymous user chat forwarded to the admin with the user's Telegram ID
+- Anonymous shared chat with sender IDs visible only in the admin view
 - Admin cabinet, shops, tasks, broadcast and withdrawal management
 - Withdrawals from 100,000 coins at 1,000 coins = 1 UAH
 
@@ -26,6 +28,32 @@ python bot.py
 ```
 
 Keep `.env` local; it is excluded from Git.
+
+## Telegram Mini App
+
+The Mini App is served by the bot process on the `PORT` environment variable
+(defaults to `8080`). Deploy it as a web service with a public HTTPS URL, then
+set `WEBAPP_URL` to that URL in the service environment and restart the service.
+The bot adds an **Open Juserr** button to `/start` and the Telegram menu.
+
+Set these environment variables on the host:
+
+```text
+BOT_TOKEN=...
+ADMIN_IDS=your_telegram_id
+SHOP_NAME=Juserr Tap
+WEBAPP_URL=https://your-public-host.example
+```
+
+Telegram Web Apps require HTTPS. The API validates Telegram's signed `initData`
+for every API request; opening the app URL directly in a regular browser will
+not authenticate.
+
+The Mini App includes the shop catalog, likes/favorites/comments, clicker and
+upgrades, energy, tasks with channel-membership checks, leaderboard, profile,
+anonymous chat, and an admin view for adding shops/tasks and viewing chat sender
+IDs. In the anonymous chat, public messages hide sender names; the admin view
+shows their Telegram IDs.
 
 ## Admin commands
 
@@ -41,4 +69,5 @@ Keep `.env` local; it is excluded from Git.
 
 ## Security
 
-The Telegram token shared during setup should be revoked and replaced if it has been exposed in chat. Create a fresh token in @BotFather and put only the new token in `.env`.
+If a Telegram token has been exposed in chat, revoke it using @BotFather and put
+only the replacement token in `.env` or the hosting provider's secret settings.

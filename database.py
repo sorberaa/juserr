@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Iterable
-
-from config import DB_PATH, ADMIN_IDS
+from config import DB_PATH
 
 ENERGY_UPGRADES = [
     (1, 0, 3000),
@@ -31,9 +29,17 @@ TAP_UPGRADES = [
 
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(DB_PATH, factory=ClosingConnection)
     connection.row_factory = sqlite3.Row
     return connection
+
+
+class ClosingConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
 
 
 def init_db() -> None:
@@ -54,6 +60,7 @@ def init_db() -> None:
                 energy_level INTEGER NOT NULL DEFAULT 1,
                 tap_level INTEGER NOT NULL DEFAULT 1,
                 energy INTEGER NOT NULL DEFAULT 3000,
+                energy_updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 refs INTEGER NOT NULL DEFAULT 0,
                 referrer_id INTEGER,
                 ref_rewarded INTEGER NOT NULL DEFAULT 0
@@ -132,6 +139,15 @@ def init_db() -> None:
             );
             """
         )
+        columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "energy_updated_at" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN energy_updated_at TEXT")
+            db.execute(
+                "UPDATE users SET energy_updated_at = ? WHERE energy_updated_at IS NULL",
+                (datetime.now().isoformat(timespec="seconds"),),
+            )
 
 
 def ensure_daily_counters(user: sqlite3.Row) -> dict:
@@ -192,15 +208,34 @@ def get_user(user_id: int) -> sqlite3.Row | None:
         if not user:
             return None
         updates = ensure_daily_counters(user)
+        now = datetime.now()
+        last_energy_update = user["energy_updated_at"]
+        try:
+            updated_at = datetime.fromisoformat(last_energy_update)
+        except (TypeError, ValueError):
+            updated_at = now
+        energy_capacity = ENERGY_UPGRADES[user["energy_level"] - 1][2]
+        elapsed_seconds = max(0, int((now - updated_at).total_seconds()))
+        energy = min(energy_capacity, user["energy"] + elapsed_seconds)
+        if energy != user["energy"] or user["energy"] >= energy_capacity:
+            updates["energy"] = energy
+            updates["energy_updated_at"] = (
+                now.isoformat(timespec="seconds")
+                if energy >= energy_capacity
+                else (updated_at.replace(microsecond=0) + timedelta(seconds=elapsed_seconds)).isoformat(timespec="seconds")
+            )
         if updates:
             db.execute(
                 "UPDATE users SET today_taps = ?, today_date = ?, "
-                "month_taps = ?, month_date = ? WHERE user_id = ?",
+                "month_taps = ?, month_date = ?, energy = ?, energy_updated_at = ? "
+                "WHERE user_id = ?",
                 (
                     updates.get("today_taps", user["today_taps"]),
                     updates.get("today_date", user["today_date"]),
                     updates.get("month_taps", user["month_taps"]),
                     updates.get("month_date", user["month_date"]),
+                    updates.get("energy", user["energy"]),
+                    updates.get("energy_updated_at", user["energy_updated_at"]),
                     user_id,
                 ),
             )
@@ -209,6 +244,7 @@ def get_user(user_id: int) -> sqlite3.Row | None:
 
 
 def tap_user(user_id: int, amount: int) -> tuple[bool, sqlite3.Row | None]:
+    get_user(user_id)
     with connect() as db:
         user = db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
         if not user:
@@ -217,10 +253,10 @@ def tap_user(user_id: int, amount: int) -> tuple[bool, sqlite3.Row | None]:
             return False, None
         now = datetime.now().isoformat(timespec="seconds")
         db.execute(
-            "UPDATE users SET coins = coins + ?, energy = energy - ?, "
+            "UPDATE users SET coins = coins + ?, energy = energy - 1, "
             "total_taps = total_taps + ?, today_taps = today_taps + ?, "
             "month_taps = month_taps + ? WHERE user_id = ?",
-            (amount, amount, amount, amount, amount, user_id),
+            (amount, 1, 1, 1, user_id),
         )
         db.execute(
             "INSERT INTO tap_events (user_id, tapped_at, amount) VALUES (?, ?, ?)",
@@ -241,9 +277,10 @@ def upgrade_energy(user_id: int) -> tuple[bool, str, sqlite3.Row | None]:
         if user["coins"] < cost:
             return False, f"Нужно ещё {cost - user['coins']:,} коинов", user
         db.execute(
-            "UPDATE users SET coins = coins - ?, energy_level = ?, energy = ? "
+            "UPDATE users SET coins = coins - ?, energy_level = ?, energy = ?, "
+            "energy_updated_at = ? "
             "WHERE user_id = ?",
-            (cost, next_level, capacity, user_id),
+            (cost, next_level, capacity, datetime.now().isoformat(timespec="seconds"), user_id),
         )
         updated = db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
         return True, f"Энергия прокачана до уровня {next_level}", updated
@@ -356,6 +393,25 @@ def toggle_shop_favorite(user_id: int, shop_id: int) -> bool:
             (user_id, shop_id),
         )
         return True
+
+
+def user_shop_reactions(user_id: int, shop_ids: list[int]) -> tuple[set[int], set[int]]:
+    if not shop_ids:
+        return set(), set()
+    placeholders = ",".join("?" for _ in shop_ids)
+    with connect() as db:
+        likes = db.execute(
+            f"SELECT shop_id FROM shop_likes WHERE user_id = ? AND shop_id IN ({placeholders})",
+            (user_id, *shop_ids),
+        ).fetchall()
+        favorites = db.execute(
+            f"SELECT shop_id FROM shop_favorites WHERE user_id = ? AND shop_id IN ({placeholders})",
+            (user_id, *shop_ids),
+        ).fetchall()
+        return (
+            {row["shop_id"] for row in likes},
+            {row["shop_id"] for row in favorites},
+        )
 
 
 def add_shop_comment(user_id: int, shop_id: int, text: str) -> int:

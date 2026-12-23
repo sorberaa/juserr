@@ -13,5 +13,6 @@ ADMIN_IDS = {
     if value.strip().isdigit()
 }
 SHOP_NAME = os.getenv("SHOP_NAME", "Juserr Tap")
+WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 DB_PATH = BASE_DIR / "juserr.db"
 

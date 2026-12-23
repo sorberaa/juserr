@@ -1,8 +1,8 @@
 from aiogram import F, Router
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
-from config import SHOP_NAME
+from config import SHOP_NAME, WEBAPP_URL
 from database import (
     create_withdrawal,
     get_or_create_user,
@@ -13,6 +13,21 @@ from database import (
 from keyboards import main_menu
 
 router = Router()
+
+
+def start_keyboard() -> InlineKeyboardMarkup:
+    rows = main_menu().inline_keyboard.copy()
+    if WEBAPP_URL.startswith("https://"):
+        rows.insert(
+            0,
+            [
+                InlineKeyboardButton(
+                    text="🚀 Открыть Juserr",
+                    web_app=WebAppInfo(url=WEBAPP_URL),
+                )
+            ],
+        )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(CommandStart())
@@ -42,7 +57,7 @@ async def start(message: Message, command: CommandObject) -> None:
         f"Баланс: <b>{user['coins']:,}</b> коинов\n"
         f"Энергия: <b>{user['energy']:,}</b>\n"
         f"Реферальная ссылка: <code>https://t.me/{(await message.bot.me()).username}?start=ref{message.from_user.id}</code>",
-        reply_markup=main_menu(),
+        reply_markup=start_keyboard() if message.chat.type == "private" else main_menu(),
     )
 
 

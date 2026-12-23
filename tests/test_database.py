@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-import gc
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import database
@@ -13,7 +13,6 @@ class DatabaseTests(unittest.TestCase):
         database.init_db()
 
     def tearDown(self):
-        gc.collect()
         self.tempdir.cleanup()
 
     def test_referral_awards_2500_once(self):
@@ -33,14 +32,33 @@ class DatabaseTests(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(user["coins"], 1)
 
+        with database.connect() as db:
+            db.execute("UPDATE users SET coins = 10000 WHERE user_id = ?", (10,))
         success, _, user = database.upgrade_taps(10)
-        self.assertFalse(success)
-        self.assertEqual(user["tap_level"], 1)
+        self.assertTrue(success)
+        self.assertEqual(user["tap_level"], 2)
+
+        success, user = database.tap_user(10, 2)
+        self.assertTrue(success)
+        self.assertEqual(user["energy"], 2998)
+        self.assertEqual(user["total_taps"], 2)
 
     def test_withdrawal_minimum_and_balance(self):
         database.get_or_create_user(20, "player", "Player")
         success, _, _ = database.create_withdrawal(20, 99999)
         self.assertFalse(success)
+
+    def test_energy_regenerates_one_point_per_second(self):
+        database.get_or_create_user(30, "player", "Player")
+        with database.connect() as db:
+            db.execute(
+                "UPDATE users SET energy = 100, energy_updated_at = ? WHERE user_id = ?",
+                ((datetime.now() - timedelta(seconds=5)).isoformat(), 30),
+            )
+
+        user = database.get_user(30)
+        self.assertGreaterEqual(user["energy"], 104)
+        self.assertLessEqual(user["energy"], 105)
 
 
 if __name__ == "__main__":
