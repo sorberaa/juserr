@@ -1,5 +1,3 @@
-import hashlib
-import hmac
 import json
 import os
 import time
@@ -10,6 +8,7 @@ from urllib.parse import parse_qsl
 
 from aiohttp import web
 from aiogram.exceptions import TelegramAPIError
+from aiogram.utils.web_app import check_webapp_signature
 
 from config import ADMIN_IDS, BOT_TOKEN, SHOP_NAME
 from database import (
@@ -41,23 +40,9 @@ def verify_init_data(init_data: str) -> dict:
     if not init_data:
         raise web.HTTPUnauthorized(text="Telegram authorization is required")
     values = dict(parse_qsl(init_data, keep_blank_values=True))
-    received_hash = values.pop("hash", "")
-    if not received_hash:
+    if "hash" not in values or not check_webapp_signature(BOT_TOKEN, init_data):
         raise web.HTTPUnauthorized(text="Invalid Telegram authorization")
-
-    data_check_string = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
-    secret_key = hmac.new(
-        BOT_TOKEN.encode(),
-        b"WebAppData",
-        hashlib.sha256,
-    ).digest()
-    expected_hash = hmac.new(
-        secret_key,
-        data_check_string.encode(),
-        hashlib.sha256,
-    ).hexdigest()
-    if not hmac.compare_digest(received_hash, expected_hash):
-        raise web.HTTPUnauthorized(text="Invalid Telegram authorization")
+    values.pop("hash")
 
     try:
         auth_date = int(values["auth_date"])

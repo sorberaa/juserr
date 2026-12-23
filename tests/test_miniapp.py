@@ -44,8 +44,8 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
             f"{key}={value}" for key, value in sorted(values.items())
         )
         secret_key = hmac.new(
-            BOT_TOKEN.encode(),
             b"WebAppData",
+            BOT_TOKEN.encode(),
             hashlib.sha256,
         ).digest()
         values["hash"] = hmac.new(

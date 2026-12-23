@@ -43,6 +43,21 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(user["energy"], 2998)
         self.assertEqual(user["total_taps"], 2)
 
+    def test_upgraded_tap_only_requires_one_energy_point(self):
+        database.get_or_create_user(11, "player", "Player")
+        with database.connect() as db:
+            db.execute(
+                "UPDATE users SET tap_level = 2, energy = 1, energy_updated_at = ? "
+                "WHERE user_id = ?",
+                (datetime.now().isoformat(timespec="seconds"), 11),
+            )
+
+        success, user = database.tap_user(11, 2)
+
+        self.assertTrue(success)
+        self.assertEqual(user["coins"], 2)
+        self.assertEqual(user["energy"], 0)
+
     def test_withdrawal_minimum_and_balance(self):
         database.get_or_create_user(20, "player", "Player")
         success, _, _ = database.create_withdrawal(20, 99999)

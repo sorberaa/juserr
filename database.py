@@ -364,7 +364,7 @@ def tap_user(user_id: int, amount: int) -> tuple[bool, sqlite3.Row | None]:
         user = db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
         if not user:
             return False, None
-        if user["energy"] < amount:
+        if user["energy"] < 1:
             return False, None
         now = datetime.now().isoformat(timespec="seconds")
         db.execute(
