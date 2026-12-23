@@ -10,13 +10,17 @@ from aiohttp import web
 from aiogram.exceptions import TelegramAPIError
 from aiogram.utils.web_app import check_webapp_signature
 
-from config import ADMIN_IDS, BOT_TOKEN, SHOP_NAME
+from config import BOT_TOKEN, SHOP_NAME
 from database import (
     TAP_UPGRADES,
+    add_admin,
     add_shop_comment,
     connect,
+    get_admin_ids,
     get_or_create_user,
     get_user,
+    is_admin,
+    is_root_admin,
     leaderboard,
     list_shops,
     shop_comments,
@@ -140,7 +144,7 @@ async def bootstrap(request: web.Request) -> web.Response:
     payload = {
         "app_name": SHOP_NAME,
         "bot_username": request.app[BOT_USERNAME_KEY],
-        "is_admin": telegram_user["id"] in ADMIN_IDS,
+        "is_admin": is_admin(telegram_user["id"]),
         "user": user_payload,
         "shops": [
             serialize_shop(shop, shop["id"] in liked_ids, shop["id"] in favorite_ids)
@@ -371,7 +375,7 @@ async def leaderboard_data(_request: web.Request) -> web.Response:
 
 async def admin_data(request: web.Request) -> web.Response:
     user_id = request[TELEGRAM_USER_KEY]["id"]
-    if user_id not in ADMIN_IDS:
+    if not is_admin(user_id):
         raise web.HTTPForbidden(text="Admin access required")
     with connect() as db:
         users = db.execute(
@@ -402,12 +406,14 @@ async def admin_data(request: web.Request) -> web.Response:
             "users": [dict(row) for row in users],
             "withdrawals": [dict(row) for row in withdrawals],
             "chat": [dict(row) for row in reversed(chat)],
+            "admins": sorted(get_admin_ids()),
+            "can_manage_admins": is_root_admin(user_id),
         }
     )
 
 
 async def admin_add_shop(request: web.Request) -> web.Response:
-    if request[TELEGRAM_USER_KEY]["id"] not in ADMIN_IDS:
+    if not is_admin(request[TELEGRAM_USER_KEY]["id"]):
         raise web.HTTPForbidden(text="Admin access required")
     try:
         body = await request.json()
@@ -444,7 +450,7 @@ async def admin_add_shop(request: web.Request) -> web.Response:
 
 
 async def admin_add_task(request: web.Request) -> web.Response:
-    if request[TELEGRAM_USER_KEY]["id"] not in ADMIN_IDS:
+    if not is_admin(request[TELEGRAM_USER_KEY]["id"]):
         raise web.HTTPForbidden(text="Admin access required")
     try:
         body = await request.json()
@@ -469,6 +475,23 @@ async def admin_add_task(request: web.Request) -> web.Response:
     return web.json_response({"id": task_id}, status=201)
 
 
+async def admin_add_admin(request: web.Request) -> web.Response:
+    if not is_root_admin(request[TELEGRAM_USER_KEY]["id"]):
+        raise web.HTTPForbidden(text="Only root admins can add admins")
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise web.HTTPBadRequest(text="Invalid JSON body") from None
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text="Invalid admin data")
+    user_id = body.get("user_id")
+    if type(user_id) is not int or not 1 <= user_id <= 2**63 - 1:
+        raise web.HTTPBadRequest(text="Telegram user ID must be a positive integer")
+    if user_id in get_admin_ids() or not add_admin(user_id):
+        raise web.HTTPConflict(text="User is already an admin")
+    return web.json_response({"user_id": user_id}, status=201)
+
+
 def create_web_app(bot_username: str = "", bot=None) -> web.Application:
     app = web.Application(middlewares=[telegram_auth])
     app[BOT_USERNAME_KEY] = bot_username
@@ -488,6 +511,7 @@ def create_web_app(bot_username: str = "", bot=None) -> web.Application:
     app.router.add_get("/api/admin", admin_data)
     app.router.add_post("/api/admin/shop", admin_add_shop)
     app.router.add_post("/api/admin/task", admin_add_task)
+    app.router.add_post("/api/admin/admins", admin_add_admin)
     app.router.add_static("/assets/", WEB_DIR / "assets", show_index=False)
     return app
 

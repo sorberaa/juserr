@@ -86,9 +86,65 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         admin_auth = {
             "Authorization": f"tma {self.signed_init_data(admin_id)}"
         }
-        with patch("miniapp_server.ADMIN_IDS", {admin_id}):
+        with patch("database.ADMIN_IDS", {admin_id}):
             response = await self.client.get("/api/admin", headers=admin_auth)
         self.assertEqual(response.status, 200)
+
+    async def test_root_admin_can_add_admin_but_admin_cannot_promote(self):
+        root_id = self.user_id + 1
+        new_admin_id = self.user_id + 2
+        root_auth = {
+            "Authorization": f"tma {self.signed_init_data(root_id)}"
+        }
+        new_admin_auth = {
+            "Authorization": f"tma {self.signed_init_data(new_admin_id)}"
+        }
+
+        with patch("database.ADMIN_IDS", {root_id}):
+            response = await self.client.post(
+                "/api/admin/admins",
+                headers=self.auth,
+                json={"user_id": new_admin_id},
+            )
+            self.assertEqual(response.status, 403)
+
+            response = await self.client.post(
+                "/api/admin/admins",
+                headers=root_auth,
+                json={"user_id": new_admin_id},
+            )
+            self.assertEqual(response.status, 201)
+            self.assertTrue(database.is_admin(new_admin_id))
+
+            response = await self.client.get("/api/admin", headers=root_auth)
+            self.assertEqual(response.status, 200)
+            payload = await response.json()
+            self.assertEqual(payload["admins"], sorted([root_id, new_admin_id]))
+            self.assertTrue(payload["can_manage_admins"])
+
+            response = await self.client.get("/api/admin", headers=new_admin_auth)
+            self.assertEqual(response.status, 200)
+            payload = await response.json()
+            self.assertFalse(payload["can_manage_admins"])
+
+            response = await self.client.get("/api/bootstrap", headers=new_admin_auth)
+            self.assertEqual(response.status, 200)
+            payload = await response.json()
+            self.assertTrue(payload["is_admin"])
+
+            response = await self.client.post(
+                "/api/admin/admins",
+                headers=new_admin_auth,
+                json={"user_id": self.user_id + 3},
+            )
+            self.assertEqual(response.status, 403)
+
+            response = await self.client.post(
+                "/api/admin/admins",
+                headers=root_auth,
+                json={"user_id": new_admin_id},
+            )
+            self.assertEqual(response.status, 409)
 
     async def test_tap_endpoint_limits_each_user_to_12_per_second(self):
         statuses = []

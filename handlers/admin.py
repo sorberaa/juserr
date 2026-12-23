@@ -2,20 +2,16 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from config import ADMIN_IDS
 from database import (
     add_shop,
     add_task,
     admin_stats,
     connect,
+    is_admin,
 )
 from keyboards import main_menu
 
 router = Router()
-
-
-def is_admin(user_id: int) -> bool:
-    return user_id in ADMIN_IDS
 
 
 @router.callback_query(F.data == "admin:open")

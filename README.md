@@ -63,6 +63,11 @@ anonymous chat, and an admin view for adding shops/tasks and viewing chat sender
 IDs. In the anonymous chat, public messages hide sender names; the admin view
 shows their Telegram IDs.
 
+Admins listed in `ADMIN_IDS` can add additional administrators by Telegram ID
+from the Mini App admin cabinet. Added admins are stored in the database and
+can manage shops and tasks, but only `ADMIN_IDS` admins can add more admins.
+Configure `DATABASE_URL` to preserve added admins across Render restarts.
+
 ## Admin commands
 
 ```text

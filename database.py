@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from config import DATABASE_URL, DB_PATH
+from config import ADMIN_IDS, DATABASE_URL, DB_PATH
 
 ENERGY_UPGRADES = [
     (1, 0, 3000),
@@ -170,6 +170,10 @@ def init_db() -> None:
                 ref_rewarded INTEGER NOT NULL DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS admins (
+                user_id INTEGER PRIMARY KEY
+            );
+
             CREATE TABLE IF NOT EXISTS tap_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -263,6 +267,35 @@ def init_db() -> None:
                 "UPDATE users SET energy_updated_at = ? WHERE energy_updated_at IS NULL",
                 (datetime.now().isoformat(timespec="seconds"),),
             )
+
+
+def is_root_admin(user_id: int) -> bool:
+    return user_id in ADMIN_IDS
+
+
+def is_admin(user_id: int) -> bool:
+    if is_root_admin(user_id):
+        return True
+    with connect() as db:
+        return bool(
+            db.execute("SELECT 1 FROM admins WHERE user_id = ?", (user_id,)).fetchone()
+        )
+
+
+def get_admin_ids() -> set[int]:
+    with connect() as db:
+        rows = db.execute("SELECT user_id FROM admins").fetchall()
+    return set(ADMIN_IDS) | {row["user_id"] for row in rows}
+
+
+def add_admin(user_id: int) -> bool:
+    with connect() as db:
+        row = db.execute(
+            "INSERT INTO admins (user_id) VALUES (?) "
+            "ON CONFLICT (user_id) DO NOTHING RETURNING user_id",
+            (user_id,),
+        ).fetchone()
+        return row is not None
 
 
 def ensure_daily_counters(user: sqlite3.Row) -> dict:

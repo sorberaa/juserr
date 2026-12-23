@@ -224,6 +224,15 @@
         <input name="channel" placeholder="Канал для проверки, например @channel">
         <button class="primary-button">Добавить задание</button>
       </form>
+      ${data.can_manage_admins ? `
+      <div class="section-heading"><h2>АДМИНИСТРАТОРЫ</h2></div>
+      <section class="panel">
+        <form class="admin-form" id="admin-add-admin-form">
+          <input name="user_id" type="number" min="1" step="1" placeholder="Telegram ID нового админа" required>
+          <button class="primary-button">Добавить администратора</button>
+        </form>
+        ${(data.admins || []).map((userId) => `<div class="list-row"><span>Telegram ID</span><b>${safe(userId)}</b></div>`).join("") || '<div class="empty-state">Администраторов нет</div>'}
+      </section>` : ""}
       <div class="section-heading"><h2>АНОНИМНЫЙ ЧАТ · АДМИНУ ВИДНО ID</h2></div>
       <section class="panel">${data.chat.map((message) => `<div class="list-row"><span>${safe(message.text)}</span><b>${message.user_id}</b></div>`).join("") || '<div class="empty-state">Сообщений пока нет</div>'}</section>
       <div class="section-heading"><h2>ПОСЛЕДНИЕ ПОЛЬЗОВАТЕЛИ</h2></div>
@@ -293,6 +302,7 @@
     screen.querySelector("[data-admin]")?.addEventListener("click", openAdmin);
     document.querySelector("#admin-shop-form")?.addEventListener("submit", submitAdminShop);
     document.querySelector("#admin-task-form")?.addEventListener("submit", submitAdminTask);
+    document.querySelector("#admin-add-admin-form")?.addEventListener("submit", submitAdminAdmin);
   }
 
   async function reactShop(shopId, action) {
@@ -428,6 +438,26 @@
       await api("/api/admin/task", { method: "POST", body: JSON.stringify(data) });
       toast("Задание добавлено");
       await openAdmin();
+    } catch (error) { toast(error.message); }
+  }
+
+  async function submitAdminAdmin(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const userId = Number(new FormData(form).get("user_id"));
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      toast("Укажите корректный Telegram ID");
+      return;
+    }
+    try {
+      await api("/api/admin/admins", {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId }),
+      });
+      app.admin = await api("/api/admin");
+      app.tab = "admin";
+      render();
+      toast("Администратор добавлен");
     } catch (error) { toast(error.message); }
   }
 
