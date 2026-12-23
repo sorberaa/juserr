@@ -49,7 +49,7 @@ class DatabaseTests(unittest.TestCase):
             db.execute(
                 "UPDATE users SET tap_level = 2, energy = 1, energy_updated_at = ? "
                 "WHERE user_id = ?",
-                (datetime.now().isoformat(timespec="seconds"), 11),
+                ((datetime.now() + timedelta(seconds=5)).isoformat(timespec="seconds"), 11),
             )
 
         success, user = database.tap_user(11, 2)
